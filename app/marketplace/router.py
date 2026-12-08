@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from app.auth.dependencies import get_current_user
 from app.marketplace.service import (
@@ -31,7 +31,7 @@ class ReviewRequest(BaseModel):
     comment: Optional[str] = ""
 
 class MatchRequest(BaseModel):
-    symptoms: str
+    symptoms: str = Field(min_length=1, max_length=2000)
 
 @router.get("/specialists")
 async def list_specialists(specialty: Optional[str] = None, city: Optional[str] = None):
