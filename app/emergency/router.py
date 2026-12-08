@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from app.auth.dependencies import get_current_user
 from app.auth.models import UserRole
-from app.emergency.service import find_available_doctor
 from supabase import create_client
 import os
 
@@ -18,7 +17,6 @@ class EmergencyRequest(BaseModel):
 
 class EmergencyResponse(BaseModel):
     status: str = "transmitted"
-    available_doctor_id: str | None = None
 
 
 def require_doctor(user) -> None:
@@ -29,9 +27,10 @@ def require_doctor(user) -> None:
 @router.post("/request", response_model=EmergencyResponse)
 @router.post("/analyze", response_model=EmergencyResponse)  # ancien nom, conservé pour la transition
 async def send_request(req: EmergencyRequest, user=Depends(get_current_user)):
-    """Transmet à un médecin la demande décrite par le patient.
+    """Enregistre la demande décrite par le patient ; les médecins la voient dans /active.
 
-    Aucune évaluation de gravité, aucun appel à un modèle d'IA. L'identifiant du
+    Aucune évaluation de gravité, aucun appel à un modèle d'IA, aucune promesse de
+    disponibilité d'un médecin. L'identifiant du
     patient vient de la session, jamais du corps de la requête.
     """
     patient_id = str(user.id)
@@ -42,9 +41,7 @@ async def send_request(req: EmergencyRequest, user=Depends(get_current_user)):
         "pain_level": req.pain_level,
     }).execute()
 
-    doctor_id = await find_available_doctor()
-
-    return EmergencyResponse(available_doctor_id=doctor_id)
+    return EmergencyResponse()
 
 
 @router.get("/active")
