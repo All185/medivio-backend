@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from app.auth.dependencies import get_current_user
 from app.auth.models import UserRole
-from app.emergency.service import notify_doctor
+from app.emergency.service import find_available_doctor
 from supabase import create_client
 import os
 
@@ -42,7 +42,7 @@ async def send_request(req: EmergencyRequest, user=Depends(get_current_user)):
         "pain_level": req.pain_level,
     }).execute()
 
-    doctor_id = await notify_doctor(patient_id)
+    doctor_id = await find_available_doctor()
 
     return EmergencyResponse(available_doctor_id=doctor_id)
 
