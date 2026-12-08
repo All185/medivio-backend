@@ -73,27 +73,30 @@ async def add_review(specialist_id: str, patient_id: str, rating: int, comment: 
     return {"success": True, "new_average": round(avg, 2)}
  
 async def match_specialist(symptoms: str) -> dict:
-    prompt = f"""Tu es un assistant médical d'orientation.
-Le patient décrit : {symptoms}
- 
-Réponds UNIQUEMENT en JSON valide :
-{{
-  "specialty": "une des spécialités suivantes : {', '.join(SPECIALTIES)}",
-  "urgency": "low | medium | high",
-  "reason": "explication courte en français (1 phrase)"
-}}
+    """Suggère une spécialité à partir de ce que décrit le patient.
+
+    Pas de niveau d'urgence et pas d'évaluation de gravité : le patient reste libre
+    de choisir, et le renvoi vers le 15 est un élément fixe de l'écran.
+    """
+    specialty = "Medecine generale"
+    try:
+        prompt = f"""Tu aides un patient a choisir quelle specialite medicale consulter.
+Le patient ecrit : {symptoms}
+
+Reponds UNIQUEMENT en JSON valide :
+{{"specialty": "une des specialites suivantes : {', '.join(SPECIALTIES)}"}}
 """
-    response = await client.chat.complete_async(
-        model="mistral-small-latest",
-        messages=[{"role": "user", "content": prompt}],
-        max_tokens=200,
-        response_format={"type": "json_object"},
-    )
-    result = json.loads(response.choices[0].message.content)
-    specialists = await get_all_specialists(specialty=result["specialty"])
-    return {
-        "specialty": result["specialty"],
-        "urgency": result["urgency"],
-        "reason": result["reason"],
-        "specialists": specialists[:5],
-    }
+        response = await client.chat.complete_async(
+            model="mistral-small-latest",
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=60,
+            response_format={"type": "json_object"},
+        )
+        suggested = json.loads(response.choices[0].message.content).get("specialty")
+        # On n'accepte qu'une valeur de la liste : jamais une réponse libre du modèle
+        if suggested in SPECIALTIES:
+            specialty = suggested
+    except Exception:
+        pass
+    specialists = await get_all_specialists(specialty=specialty)
+    return {"specialty": specialty, "specialists": specialists[:5]}
