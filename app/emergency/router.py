@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from app.auth.dependencies import get_current_user
-from app.emergency.service import analyze_emergency, notify_doctor
+from app.auth.models import UserRole
 from supabase import create_client
 import os
 
@@ -9,42 +9,44 @@ router = APIRouter(prefix="/emergency", tags=["emergency"])
 
 supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
 
+
 class EmergencyRequest(BaseModel):
-    symptoms: str
-    pain_level: int
-    patient_id: str
+    symptoms: str = Field(min_length=1, max_length=2000)
+    pain_level: int = Field(ge=1, le=10)  # douleur ressentie, déclarée par le patient
+
 
 class EmergencyResponse(BaseModel):
-    level: str
-    recommendation: str
-    call_samu: bool
-    available_doctor_id: str | None
+    status: str = "transmitted"
 
-@router.post("/analyze", response_model=EmergencyResponse)
-async def analyze(req: EmergencyRequest, user=Depends(get_current_user)):
-    result = await analyze_emergency(req.symptoms, req.pain_level)
+
+def require_doctor(user) -> None:
+    if user.role != UserRole.doctor:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Accès réservé aux médecins")
+
+
+@router.post("/request", response_model=EmergencyResponse)
+@router.post("/analyze", response_model=EmergencyResponse)  # ancien nom, conservé pour la transition
+async def send_request(req: EmergencyRequest, user=Depends(get_current_user)):
+    """Enregistre la demande décrite par le patient ; les médecins la voient dans /active.
+
+    Aucune évaluation de gravité, aucun appel à un modèle d'IA, aucune promesse de
+    disponibilité d'un médecin. L'identifiant du
+    patient vient de la session, jamais du corps de la requête.
+    """
+    patient_id = str(user.id)
 
     supabase.table("emergencies").insert({
-        "patient_id": req.patient_id,
+        "patient_id": patient_id,
         "symptoms": req.symptoms,
         "pain_level": req.pain_level,
-        "level": result["level"],
-        "recommendation": result["recommendation"],
     }).execute()
 
-    doctor_id = None
-    if result["level"] != "critical":
-        doctor_id = await notify_doctor(req.patient_id, result["level"])
+    return EmergencyResponse()
 
-    return EmergencyResponse(
-        level=result["level"],
-        recommendation=result["recommendation"],
-        call_samu=result["level"] == "critical",
-        available_doctor_id=doctor_id,
-    )
 
 @router.get("/active")
 async def get_active_emergencies(user=Depends(get_current_user)):
+    require_doctor(user)
     res = supabase.table("emergencies")\
         .select("*, patients(full_name)")\
         .eq("handled", False)\
@@ -52,7 +54,9 @@ async def get_active_emergencies(user=Depends(get_current_user)):
         .execute()
     return res.data
 
+
 @router.patch("/{emergency_id}/handled")
 async def mark_handled(emergency_id: str, user=Depends(get_current_user)):
+    require_doctor(user)
     supabase.table("emergencies").update({"handled": True}).eq("id", emergency_id).execute()
     return {"success": True}
