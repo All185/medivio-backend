@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from app.auth.dependencies import get_current_user
+from app.auth.models import UserRole
 from app.async_care.service import (
     create_case,
     get_patient_cases,
@@ -18,13 +19,17 @@ from supabase import Client
 router = APIRouter(prefix="/async-care", tags=["async-care"])
 
 class CreateCaseRequest(BaseModel):
-    specialty: str
-    chief_complaint: str
-    symptoms: List[str] = []
+    specialty: str = Field(min_length=1, max_length=100)
+    chief_complaint: str = Field(min_length=1, max_length=2000)
+    symptoms: List[str] = Field(default=[], max_length=50)
     questionnaire_answers: dict = {}
 
 class RespondRequest(BaseModel):
-    response: str
+    response: str = Field(min_length=1, max_length=5000)
+
+def require_doctor(user) -> None:
+    if user.role != UserRole.doctor:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Accès réservé aux médecins")
 
 @router.get("/questionnaire/{specialty}")
 async def questionnaire(specialty: str):
@@ -56,17 +61,22 @@ async def patient_cases(user=Depends(get_current_user)):
 
 @router.get("/cases/doctor")
 async def doctor_cases(user=Depends(get_current_user)):
+    require_doctor(user)
     return await get_doctor_cases(user.id)
 
 @router.get("/cases/{case_id}")
 async def get_one(case_id: str, user=Depends(get_current_user)):
     result = await get_case(case_id)
-    if not result:
-        return {"error": "Dossier introuvable"}
+    # Même réponse si le dossier n'existe pas ou n'appartient pas au patient connecté
+    if not result or (user.role != UserRole.doctor and str(result.get("patient_id")) != str(user.id)):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Dossier introuvable")
     return result
 
 @router.post("/cases/{case_id}/respond")
 async def respond(case_id: str, req: RespondRequest, request: Request, user=Depends(get_current_user), supabase: Client = Depends(get_supabase)):
+    require_doctor(user)
+    if not await get_case(case_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Dossier introuvable")
     result = await respond_to_case(case_id, user.id, req.response)
     await log_action(
         supabase=supabase,
@@ -81,4 +91,6 @@ async def respond(case_id: str, req: RespondRequest, request: Request, user=Depe
 
 @router.patch("/cases/{case_id}/escalate")
 async def escalate(case_id: str, user=Depends(get_current_user)):
+    # Le passage en vidéo est une décision du médecin, pas du patient ni d'un algorithme
+    require_doctor(user)
     return await escalate_case(case_id)

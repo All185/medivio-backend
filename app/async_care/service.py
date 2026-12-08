@@ -1,11 +1,8 @@
 from supabase import create_client
-from mistralai import Mistral
 import os
-import json
 from datetime import datetime
  
 supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
-client = Mistral(api_key=os.getenv("MISTRAL_API_KEY"))
  
 QUESTIONNAIRES = {
     "Dermatologie": ["Depuis combien de temps ?", "La lesion s'etend-elle ?", "Y a-t-il des demangeaisons ?", "Avez-vous de la fievre ?", "Avez-vous des allergies connues ?"],
@@ -16,50 +13,14 @@ QUESTIONNAIRES = {
     "default": ["Depuis combien de temps ?", "Intensite de 1 a 10 ?", "Avez-vous de la fievre ?", "Prenez-vous des medicaments ?", "Avez-vous des allergies ?"],
 }
  
-async def triage_case(chief_complaint: str, answers: dict) -> dict:
-    try:
-        prompt = f"""Tu es un assistant medical de triage.
-Motif de consultation : {chief_complaint}
-Reponses questionnaire : {json.dumps(answers, ensure_ascii=False)}
- 
-Reponds UNIQUEMENT en JSON valide :
-{{
-  "triage_level": "async" | "video" | "emergency",
-  "triage_reason": "explication courte (1 phrase)",
-  "ai_summary": "resume clinique structure en 2-3 phrases pour le medecin"
-}}
- 
-Regles :
-- emergency = danger vital immediat
-- video = cas complexe necessitant examen visuel en temps reel
-- async = cas simple pouvant etre traite en differentiel
-"""
-        response = await client.chat.complete_async(
-            model="mistral-small-latest",
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=300,
-            response_format={"type": "json_object"},
-        )
-        return json.loads(response.choices[0].message.content)
-    except Exception:
-        return {
-            "triage_level": "async",
-            "triage_reason": "Triage automatique indisponible - dossier transmis au medecin.",
-            "ai_summary": f"Patient consulte pour : {chief_complaint}. Questionnaire complete. En attente d'analyse medicale.",
-        }
- 
 async def create_case(patient_id: str, specialty: str, chief_complaint: str, symptoms: list, answers: dict) -> dict:
-    triage = await triage_case(chief_complaint, answers)
- 
     res = supabase.table("async_cases").insert({
         "patient_id": patient_id,
         "specialty": specialty,
         "chief_complaint": chief_complaint,
         "symptoms": symptoms,
         "questionnaire_answers": answers,
-        "triage_level": triage["triage_level"],
-        "triage_reason": triage["triage_reason"],
-        "ai_summary": triage["ai_summary"],
+        "triage_level": "async",  # valeur fixe : Medivio n'oriente pas, c'est le médecin qui décide
         "status": "pending",
     }).execute()
  
